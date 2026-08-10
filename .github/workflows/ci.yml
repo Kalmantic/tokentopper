@@ -153,7 +153,7 @@ jobs:
           test "${#archives[@]}" -eq 3
           printf '%s\n' "${archives[@]}"
       - name: Create keyless SLSA build provenance
-        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             attestation-subjects/*.tar.gz

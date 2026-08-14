@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -152,6 +152,226 @@ test("Codex reader handles last usage, cumulative deltas, caching, and deduplica
       ],
     );
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Rollouts of resumed sessions reach gigabytes and hold single history lines of
+// tens of megabytes. Reading one whole file into a string throws
+// ERR_STRING_TOO_LONG past 512 MB and exhausts the heap long before that, so the
+// reader streams instead. A line several read buffers wide covers the chunk and
+// remainder handling that streaming introduces.
+test("Codex reader streams past lines larger than the read buffer", () => {
+  const root = fixtureDir("codex-large");
+  try {
+    const count = (ts: string, tokens: number) => JSON.stringify({
+      type: "event_msg",
+      timestamp: ts,
+      payload: {
+        type: "token_count",
+        info: { last_token_usage: { input_tokens: tokens, output_tokens: 1, total_tokens: tokens + 1 } },
+      },
+    });
+    const huge = JSON.stringify({
+      type: "response_item",
+      timestamp: "2026-07-05T09:00:30.000Z",
+      payload: { type: "message", text: "x".repeat(4 << 20) },
+    });
+    writeFileSync(
+      join(root, "rollout-2026-07-05T09-00-00-huge.jsonl"),
+      [
+        count("2026-07-05T09:00:00.000Z", 100),
+        huge,
+        count("2026-07-05T09:01:00.000Z", 200),
+      ].join("\n") + "\n",
+    );
+
+    const records = loadCodex([root]);
+    assert.deepEqual(records.map((r) => r.input), [100, 200]);
+    assert.deepEqual(usageNotices(), []);
+  } finally {
+    clearUsageNotices();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A forked rollout opens by replaying its parent's history in one burst, all of
+// it stamped with the fork time. The burst can straddle a second boundary, so
+// the replay is identified by the near-zero gaps between events, not by a shared
+// timestamp prefix.
+test("Codex reader skips replayed parent history across a second boundary", () => {
+  const root = fixtureDir("codex-fork");
+  try {
+    const count = (ts: string, tokens: number) => JSON.stringify({
+      type: "event_msg",
+      timestamp: ts,
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: { input_tokens: tokens, output_tokens: 1, total_tokens: tokens + 1 },
+          total_token_usage: { input_tokens: tokens, output_tokens: 1, total_tokens: tokens + 1 },
+        },
+      },
+    });
+    writeFileSync(
+      join(root, "rollout-2026-07-06T08-00-00-child.jsonl"),
+      [
+        JSON.stringify({
+          type: "session_meta",
+          timestamp: "2026-07-06T08:00:22.999Z",
+          payload: { session_id: "child", forked_from_id: "parent", model: "gpt-5.3-codex" },
+        }),
+        count("2026-07-06T08:00:22.999Z", 500),
+        count("2026-07-06T08:00:23.000Z", 600),
+        count("2026-07-06T08:00:23.400Z", 700),
+        // First live turn: seconds later, so the replay run ends here.
+        count("2026-07-06T08:00:41.000Z", 11),
+        count("2026-07-06T08:00:59.000Z", 22),
+      ].join("\n") + "\n",
+    );
+
+    assert.deepEqual(loadCodex([root]).map((r) => r.input), [11, 22]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A spawned session whose parent had no turns of its own has nothing to replay,
+// so its first usage event is real work and must be counted.
+test("Codex reader counts the first turn of a spawned session with no replay", () => {
+  const root = fixtureDir("codex-spawn");
+  try {
+    writeFileSync(
+      join(root, "rollout-2026-07-09T05-00-00-spawned.jsonl"),
+      [
+        JSON.stringify({
+          type: "session_meta",
+          timestamp: "2026-07-09T05:00:00.000Z",
+          payload: { session_id: "spawned", forked_from_id: "parent", model: "gpt-5.3-codex" },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-07-09T05:00:12.000Z",
+          payload: {
+            type: "token_count",
+            info: {
+              last_token_usage: { input_tokens: 300, output_tokens: 9, total_tokens: 309 },
+              total_token_usage: { input_tokens: 300, output_tokens: 9, total_tokens: 309 },
+            },
+          },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    assert.deepEqual(loadCodex([root]).map((r) => r.input), [300]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Codex reader records the turn model and web tool calls", () => {
+  const root = fixtureDir("codex-tools");
+  try {
+    writeFileSync(
+      join(root, "rollout-2026-07-07T07-00-00-tools.jsonl"),
+      [
+        JSON.stringify({
+          type: "response_item",
+          timestamp: "2026-07-07T07:00:01.000Z",
+          payload: { type: "message", text: 'the user asked about "model": "gpt-4o" yesterday' },
+        }),
+        JSON.stringify({
+          type: "turn_context",
+          timestamp: "2026-07-07T07:00:02.000Z",
+          payload: { model: "gpt-5.6-sol" },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-07-07T07:00:03.000Z",
+          payload: { type: "web_search_end", action: { type: "search" } },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-07-07T07:00:04.000Z",
+          payload: { type: "web_search_end", action: { type: "open_page" } },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-07-07T07:00:05.000Z",
+          payload: {
+            type: "token_count",
+            info: { last_token_usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } },
+          },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-07-07T07:00:30.000Z",
+          payload: {
+            type: "token_count",
+            info: { last_token_usage: { input_tokens: 20, output_tokens: 4, total_tokens: 24 } },
+          },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    assert.deepEqual(
+      loadCodex([root]).map(({ model, input, webSearch, webFetch }) => ({ model, input, webSearch, webFetch })),
+      [
+        { model: "gpt-5.6-sol", input: 10, webSearch: 1, webFetch: 1 },
+        { model: "gpt-5.6-sol", input: 20, webSearch: 0, webFetch: 0 },
+      ],
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Codex reader deduplicates per file, not across sessions", () => {
+  const root = fixtureDir("codex-sessions");
+  try {
+    const turn = JSON.stringify({
+      type: "event_msg",
+      timestamp: "2026-07-08T06:00:00.000Z",
+      payload: {
+        type: "token_count",
+        info: { last_token_usage: { input_tokens: 40, output_tokens: 5, total_tokens: 45 } },
+      },
+    });
+    // Sibling sub-agents can report the same usage at the same instant; only a
+    // repeat inside one rollout is a duplicate record. The session is named for
+    // the rollout's thread id, not the timestamp prefix every file shares.
+    writeFileSync(join(root, "rollout-2026-07-08T06-00-00-thread-a.jsonl"), [turn, turn].join("\n") + "\n");
+    writeFileSync(join(root, "rollout-2026-07-08T06-00-00-thread-b.jsonl"), turn + "\n");
+
+    const records = loadCodex([root]);
+    assert.deepEqual(records.map((r) => r.sessionId), ["thread-a", "thread-b"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A file the reader cannot open would otherwise lower every total silently.
+// Windows chmod only toggles the read-only flag and root ignores the mode
+// outright, so neither can produce an unreadable file to test with.
+const unreadableSkip = process.platform === "win32"
+  ? "chmod cannot revoke read access on Windows"
+  : process.getuid?.() === 0
+    ? "root bypasses file permissions"
+    : false;
+
+test("readers report unreadable transcripts instead of understating totals", { skip: unreadableSkip }, () => {
+  const root = fixtureDir("claude-unreadable");
+  try {
+    const project = join(root, "project");
+    mkdirSync(project, { recursive: true });
+    const file = join(project, "session.jsonl");
+    writeFileSync(file, "{}\n");
+    chmodSync(file, 0o000);
+
+    assert.deepEqual(loadClaude([root]), []);
+    assert.match(usageNotices().join(" "), /could not be read/);
+  } finally {
+    clearUsageNotices();
     rmSync(root, { recursive: true, force: true });
   }
 });

@@ -54,8 +54,23 @@ unrecoverable by any reader. To preserve long-run usage history, raise it in
 - Records: `event_msg` entries whose payload type is `token_count`.
 - Fields used: timestamp, model, input/output/reasoning/cache token counts, and
   cumulative totals when per-turn usage is absent.
-- Deduplication: identical timestamp/token tuples; replayed parent history is
-  skipped for forked or spawned sessions.
+- Model: `turn_context` payload model per turn, or `session_meta` in older
+  rollouts.
+- Web tools: `web_search_end` events, counted as a fetch when the action is
+  `open_page` and as a search otherwise.
+- Deduplication: identical timestamp/token tuples within one rollout. Sibling
+  sub-agent sessions that report the same usage at the same instant are kept.
+- Forked and spawned sessions: a fork replays its parent's entire history when
+  the rollout is created, as one burst of events written milliseconds apart and
+  stamped with the fork time. That leading burst is skipped — the parent's own
+  rollout already accounts for it — and counting resumes at the first turn that
+  follows a normal, seconds-long gap. A fork whose parent recorded no usage has
+  nothing to replay, so its first turn is counted like any other.
+
+**File size:** rollouts of long resumed sessions reach several gigabytes, with
+individual history lines of tens of megabytes. TokenTopper streams them a chunk
+at a time and never materializes a whole file, so no Codex session is too large
+to count.
 
 ### OpenCode
 

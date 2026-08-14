@@ -11,17 +11,17 @@
 
 buildNpmPackage (finalAttrs: {
   pname = "tokentopper";
-  version = "0.9.0";
+  version = "0.10.1";
   __structuredAttrs = true;
 
   src = fetchFromGitHub {
     owner = "Kalmantic";
     repo = "tokentopper";
     tag = "tokentopper-v${finalAttrs.version}";
-    hash = "sha256-2AuUuUTU5rLluHj9Io/bllGHcJ+DlCDq8d7j8QLO2Jk=";
+    hash = "sha256-4bbveE3RKero27snvGORYnmnDlQgEST2pcU4f5oYpA4=";
   };
 
-  npmDepsHash = "sha256-fnkC6ep3iUlIRJJf6SrGcceXNPG37p1yve6scK2DYGk=";
+  npmDepsHash = "sha256-wu+9mYnv5KrqRIDAYIiDM+47WhCbbp48JC4ghzbqkh4=";
 
   doInstallCheck = true;
   nativeInstallCheckInputs = [

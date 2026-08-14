@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/Kalmantic/tokentopper/compare/tokentopper-v0.10.0...tokentopper-v0.10.1) (2026-08-14)
+
+
+### Bug Fixes
+
+* read Codex sessions that whole-file reads could not ([#86](https://github.com/Kalmantic/tokentopper/issues/86)) ([e6121e1](https://github.com/Kalmantic/tokentopper/commit/e6121e1d113823bbadba946013607737d2639dee))
+
 ## [0.10.0](https://github.com/Kalmantic/tokentopper/compare/tokentopper-v0.9.0...tokentopper-v0.10.0) (2026-07-23)
 
 

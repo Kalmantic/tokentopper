@@ -351,9 +351,15 @@ test("Codex reader deduplicates per file, not across sessions", () => {
 });
 
 // A file the reader cannot open would otherwise lower every total silently.
-test("readers report unreadable transcripts instead of understating totals", {
-  skip: process.getuid?.() === 0 ? "root bypasses file permissions" : false,
-}, () => {
+// Windows chmod only toggles the read-only flag and root ignores the mode
+// outright, so neither can produce an unreadable file to test with.
+const unreadableSkip = process.platform === "win32"
+  ? "chmod cannot revoke read access on Windows"
+  : process.getuid?.() === 0
+    ? "root bypasses file permissions"
+    : false;
+
+test("readers report unreadable transcripts instead of understating totals", { skip: unreadableSkip }, () => {
   const root = fixtureDir("claude-unreadable");
   try {
     const project = join(root, "project");

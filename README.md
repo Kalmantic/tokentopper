@@ -102,8 +102,9 @@ Nix users can build and run the repository flake directly:
 nix run github:Kalmantic/tokentopper
 ```
 
-The calculation API is also prepared for JSR as `@openfactoryai/tokentopper`;
-registry publication requires the JSR scope/package to be linked to this repository.
+The calculation API is also prepared for JSR as `@openfactoryai/tokentopper`. The
+package is already linked to this repository; publication is pending authorization
+of the release workflow in the `@openfactoryai` JSR scope.
 
 ## What it does
 
